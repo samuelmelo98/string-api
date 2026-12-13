@@ -1,115 +1,264 @@
+
 name: Deploy Kubernetes
+
+# ============================================================
+# DISPARO MANUAL
+# ============================================================
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão'
+        description: 'Versão da imagem (ex.: 9.2.0)'
         required: true
-        default: 'latest'
+        type: string
+
+# ============================================================
+# PERMISSÕES
+# ============================================================
 
 permissions:
-  contents: write
+  contents: read
   packages: write
+
+# ============================================================
+# CONTROLE DE CONCORRÊNCIA
+# ============================================================
+# Evita deploys simultâneos deste backend.
+
+concurrency:
+  group: string-api-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
+
     runs-on: self-hosted
+
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
 
-      # 🔹 checkout código da aplicação
+      # ======================================================
+      # 1. CHECKOUT DO CÓDIGO-FONTE
+      # ======================================================
+      # Baixa o histórico completo para validar tags e commits.
+
       - name: Checkout app
         uses: actions/checkout@v4
-
-      # 🔹 Java
-      - name: Setup Java 25
-        uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '25'
-          cache: 'maven'
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Verificar Java
+      # ======================================================
+      # 2. VALIDAR RELEASE
+      # ======================================================
+      # Permite execução pela main ou pela tag correspondente.
+      # Impede a publicação de branches de desenvolvimento.
+
+      - name: Validar release
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+
         run: |
-          java -version
-          chmod +x ./mvnw
-          ./mvnw -version
+          set -euo pipefail
 
-      # 🔹 variáveis
+          VERSION="$INPUT_VERSION"
+
+          # Valida o formato da versão.
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "Versão inválida: $VERSION"
+            exit 1
+          fi
+
+          if [[ ${#VERSION} -gt 128 ]]; then
+            echo "Versão excede o tamanho permitido."
+            exit 1
+          fi
+
+          # Permite somente main ou a tag da release.
+          if [[ "$GITHUB_REF" != "refs/heads/main" && \
+                "$GITHUB_REF" != "refs/tags/$VERSION" ]]; then
+            echo "Referência não autorizada: $GITHUB_REF"
+            exit 1
+          fi
+
+          # Verifica se a tag Git existe.
+          if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            echo "A tag $VERSION não existe."
+            exit 1
+          fi
+
+          # Obtém o commit associado à tag.
+          TAG_COMMIT=$(git rev-parse "refs/tags/$VERSION^{commit}")
+
+          CURRENT_COMMIT=$(git rev-parse HEAD)
+
+          # Verifica se a tag corresponde ao código compilado.
+          if [[ "$TAG_COMMIT" != "$CURRENT_COMMIT" ]]; then
+            echo "A tag não corresponde ao commit atual."
+            exit 1
+          fi
+
+          # Verifica se o commit pertence ao histórico da main.
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" origin/main; then
+            echo "O commit da release não pertence à main."
+            exit 1
+          fi
+
+          echo "Release validada: $VERSION"
+          echo "Commit: $TAG_COMMIT"
+
+      # ======================================================
+      # 3. DEFINIR METADADOS DA COMPILAÇÃO
+      # ======================================================
+
       - name: Definir variáveis
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+
         run: |
-          APP_NAME=$(basename $GITHUB_REPOSITORY)
-          IMAGE=ghcr.io/${{ github.repository }}:${{ github.event.inputs.version }}
+          set -euo pipefail
 
-          echo "APP_NAME=$APP_NAME" >> $GITHUB_ENV
-          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+          APP_NAME=$(basename "$GITHUB_REPOSITORY")
+          VERSION="$INPUT_VERSION"
+          COMMIT=$(git rev-parse HEAD)
+          BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-      # 🔹 permissão Maven Wrapper
-      - name: Dar permissão ao mvnw
-        run: chmod +x mvnw
+          REPOSITORY="${GITHUB_REPOSITORY,,}"
 
-      # 🔥 build JAR
-      - name: Build JAR
-        run: ./mvnw clean package -DskipTests
+          IMAGE="ghcr.io/${REPOSITORY}:${VERSION}"
 
-      # 🐳 build docker
+          echo "APP_NAME=$APP_NAME" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "APP_COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          echo "APP_BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+          echo "Aplicação: $APP_NAME"
+          echo "Versão: $VERSION"
+          echo "Commit: $COMMIT"
+          echo "Build: $BUILD_TIME"
+          echo "Imagem: $IMAGE"
+
+      # ======================================================
+      # 4. BUILD DOCKER
+      # ======================================================
+      # O Maven executa dentro do Docker.
+      # Não é necessário compilar o JAR separadamente no runner.
+
       - name: Build Docker
-        run: docker build --build-arg APP_VERSION="${{ github.event.inputs.version }}" -t $IMAGE .
+        run: |
+          set -euo pipefail
 
-      # 🔐 login GHCR
+          docker build \
+            --progress=plain \
+            --build-arg APP_VERSION="$APP_VERSION" \
+            --build-arg APP_COMMIT="$APP_COMMIT" \
+            --build-arg APP_BUILD_TIME="$APP_BUILD_TIME" \
+            -t "$IMAGE" .
+
+      # ======================================================
+      # 5. LOGIN NO GHCR
+      # ======================================================
+
       - name: Login GHCR
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" \
-          | docker login ghcr.io \
-          -u ${{ github.actor }} \
-          --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # 📦 push imagem
+        run: |
+          set -euo pipefail
+
+          echo "$GHCR_TOKEN" \
+            | docker login ghcr.io \
+              -u "$GITHUB_ACTOR" \
+              --password-stdin
+
+      # ======================================================
+      # 6. PUBLICAÇÃO DA IMAGEM
+      # ======================================================
+
       - name: Push Docker Image
-        run: docker push $IMAGE
-
-      # 🔥 checkout GitOps repo
-      - name: Checkout app-cluster
         run: |
-          rm -rf app-cluster
+          set -euo pipefail
 
-          git clone \
-          https://x-access-token:${{ secrets.GH_PAT }}@github.com/samuelmelo98/app-cluster.git
+          docker push "$IMAGE"
 
-      # 🚀 atualiza GitOps
+      # ======================================================
+      # 7. CHECKOUT DO REPOSITÓRIO GITOPS
+      # ======================================================
+
+      - name: Checkout app-cluster
+        uses: actions/checkout@v4
+        with:
+          repository: samuelmelo98/app-cluster
+          token: ${{ secrets.GH_PAT }}
+          ref: main
+          path: app-cluster
+          persist-credentials: true
+
+      # ======================================================
+      # 8. ATUALIZAÇÃO DO GITOPS
+      # ======================================================
+
       - name: Atualizar GitOps
         run: |
-          set -e
+          set -euo pipefail
 
-          echo "🚀 Aplicação: $APP_NAME"
-          echo "📦 Imagem: $IMAGE"
+          cd "app-cluster/k8s/overlays/prod/$APP_NAME"
 
-          cd app-cluster/k8s/overlays/prod/$APP_NAME
+          # Atualiza a imagem no overlay de produção.
+          kustomize edit set image "IMAGE_PLACEHOLDER=$IMAGE"
 
-          # atualiza imagem no kustomize
-          kustomize edit set image IMAGE_PLACEHOLDER=$IMAGE
+          # Configura a identidade Git localmente.
+          git config --local user.email "github-actions@github.com"
+          git config --local user.name "github-actions"
 
-          # git config
-          git config --global user.email "github-actions@github.com"
-          git config --global user.name "github-actions"
+          git add kustomization.yaml
 
-          # commit
-          git add .
+          # Evita commits vazios.
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteração no GitOps."
+          else
+            git commit -m "deploy ${APP_NAME}:${APP_VERSION}"
+            git push origin HEAD:main
+          fi
 
-          git commit -m "deploy ${APP_NAME}:${{ github.event.inputs.version }}" \
-          || echo "Sem alterações"
+      # ======================================================
+      # 9. RESUMO DA PUBLICAÇÃO
+      # ======================================================
 
-          # garante remote autenticado
-          git remote set-url origin \
-          https://x-access-token:${{ secrets.GH_PAT }}@github.com/samuelmelo98/app-cluster.git
-
-          # push
-          git push
-
-      # ✅ fim
       - name: Finalizado
         run: |
-          echo "✅ GitOps atualizado."
-          echo "🤖 ArgoCD fará o deploy automaticamente."
+          echo "GitOps atualizado com sucesso"
+          echo "Aplicação: $APP_NAME"
+          echo "Versão: $APP_VERSION"
+          echo "Commit: $APP_COMMIT"
+          echo "Build: $APP_BUILD_TIME"
+          echo "Imagem: $IMAGE"
 
+          {
+            echo "## Publicação Kubernetes"
+            echo ""
+            echo "| Propriedade | Valor |"
+            echo "|---|---|"
+            echo "| Aplicação | $APP_NAME |"
+            echo "| Versão | $APP_VERSION |"
+            echo "| Commit | $APP_COMMIT |"
+            echo "| Build UTC | $APP_BUILD_TIME |"
+            echo "| Imagem | $IMAGE |"
+            echo "| Ambiente | Produção |"
+            echo "| GitOps | Atualizado |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ======================================================
+      # 10. REMOVER CREDENCIAIS DO RUNNER
+      # ======================================================
+
+      - name: Logout GHCR
+        if: always()
+        run: docker logout ghcr.io || true
