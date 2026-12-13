@@ -648,4 +648,8 @@ public class OrdemServicoOrcamentoService {
                         status.getCodigo()
                 );
     }
+
+    public Optional <OrdemServicoOrcamento> temOrcamento(OrdemServico ordem) {
+         return ordemServicoOrcamentoRepository.findFirstByOrdemServicoOrdemServicoIdOrderByVersaoDesc(ordem.getOrdemServicoId());
+    }
 }

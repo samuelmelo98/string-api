@@ -8,15 +8,21 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.stringtecnologia.string_api.model.dto.ordemServico.ConsultaOrdemServicoRequestDTO;
 import org.stringtecnologia.string_api.model.dto.ordemServico.ConsultaOrdemServicoResponseDTO;
+import org.stringtecnologia.string_api.model.dto.ordemServico.OrdemServicoOrcamentoResponseDTO;
 import org.stringtecnologia.string_api.model.entities.Aparelho;
 import org.stringtecnologia.string_api.model.entities.OrdemServico;
+import org.stringtecnologia.string_api.model.entities.OrdemServicoOrcamento;
+import org.stringtecnologia.string_api.repository.OrdemServicoOrcamentoRepository;
 import org.stringtecnologia.string_api.repository.OrdemServicoRepository;
+
+import java.math.BigDecimal;
 
 @Service
 @RequiredArgsConstructor
 public class ConsultaOrdemServicoService {
 
     private final OrdemServicoRepository ordemServicoRepository;
+    private final OrdemServicoOrcamentoService ordemServicoOrcamentoService;
 
     @Transactional(readOnly = true)
     public ConsultaOrdemServicoResponseDTO consultar(
@@ -39,13 +45,18 @@ public class ConsultaOrdemServicoService {
                                 this::acessoNegado
                         );
 
+        OrdemServicoOrcamento ordemServicoOrcamento =
+                ordemServicoOrcamentoService.temOrcamento(ordem).orElse(null);
+
+
+
         validarCpf(
                 ordem,
                 request.ultimosDigitosCpf()
         );
 
         return toResponse(
-                ordem
+                ordem, ordemServicoOrcamento
         );
     }
 
@@ -95,7 +106,7 @@ public class ConsultaOrdemServicoService {
     }
 
     private ConsultaOrdemServicoResponseDTO toResponse(
-            OrdemServico ordem
+            OrdemServico ordem, OrdemServicoOrcamento ordemServicoOrcamento
     ) {
 
         Aparelho aparelho =
@@ -141,7 +152,11 @@ public class ConsultaOrdemServicoService {
 
                 ordem.getObservacao(),
 
-                ordem.getValorOrcamento(),
+                ordem.getValorOrcamento() != null
+                        ? ordem.getValorOrcamento()
+                        : ordemServicoOrcamento != null
+                        ? ordemServicoOrcamento.getValorTotal()
+                        : BigDecimal.ZERO,
 
                 ordem.getValorFinal(),
 
