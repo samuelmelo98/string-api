@@ -28,6 +28,11 @@
 	</scm>
 	<properties>
 		<java.version>25</java.version>
+
+		<!-- Metadados padrão para desenvolvimento local -->
+		<app.release.version>dev</app.release.version>
+		<app.git.commit>local</app.git.commit>
+		<app.build.time>${maven.build.timestamp}</app.build.time>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -252,11 +257,32 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+
 				<configuration>
 					<jvmArguments>
 						-Dspring.profiles.active=${spring.profiles.active}
 					</jvmArguments>
 				</configuration>
+
+				<!-- Gera os metadados durante a compilação -->
+				<executions>
+					<execution>
+						<id>build-info</id>
+
+						<goals>
+							<goal>build-info</goal>
+						</goals>
+
+						<configuration>
+							<time>${app.build.time}</time>
+
+							<additionalProperties>
+								<image.version>${app.release.version}</image.version>
+								<git.commit>${app.git.commit}</git.commit>
+							</additionalProperties>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 
 			<plugin>
