@@ -6,6 +6,9 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
+import org.springframework.data.domain.Page
+import org.springframework.data.domain.Pageable
+
 
 @Service
 class VendaKotlinService(
@@ -45,4 +48,16 @@ class VendaKotlinService(
         formaPagamento = formaPagamento,
         dataVenda = dataVenda
     )
+    @Transactional(readOnly = true)
+    fun listar(pageable: Pageable): Page<VendaResponse> {
+        return repository.findAll(pageable).map {
+            VendaResponse(
+                id = requireNotNull(it.id),
+                tipoVenda = it.tipoVenda,
+                formaPagamento = it.formaPagamento,
+                dataVenda = it.dataVenda
+            )
+        }
+    }
+
 }
