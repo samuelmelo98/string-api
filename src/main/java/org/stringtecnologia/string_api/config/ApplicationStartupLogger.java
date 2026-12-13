@@ -26,7 +26,7 @@ public class ApplicationStartupLogger {
 
         log.info("==========================================================");
         log.info(" STRING-API INICIADA");
-        log.info(" Versao da imagem: {}", version);
+        https://argocd.cluster.stringtecnologiadf.org/log.info(" Versao da imagem: {}", version);
         log.info("==========================================================");
     }
 }

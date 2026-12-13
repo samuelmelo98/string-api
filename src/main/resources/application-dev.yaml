@@ -40,7 +40,7 @@ spring:
   # ==========================================================
 
   datasource:
-    url: ${DB_URL:jdbc:postgresql://127.0.0.1:5432/string_dev}
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:5432/${DB_URL_DEV:string_dev}}
     username: ${USUARIO:dev}
     password: ${SENHA:dev123456}
     driver-class-name: org.postgresql.Driver
