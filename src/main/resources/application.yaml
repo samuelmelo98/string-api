@@ -92,15 +92,28 @@ minio:
 # ============================================================
 ocr:
   enabled: ${OCR_ENABLED:true}
-  engine: ${OCR_ENGINE:quarkus}
-
   storage:
-    provider: minio
+    provider: ${OCR_STORAGE_PROVIDER:minio}
     prefix: ${OCR_STORAGE_PREFIX:ocr/imagens}
-
   processing:
-    max-image-size: 15MB
-    min-confidence: 0.70
+    max-image-size: ${OCR_MAX_IMAGE_SIZE:15MB}
+    max-pixels: ${OCR_MAX_PIXELS:30000000}
+    min-confidence: ${OCR_MIN_CONFIDENCE:0.70}
+    retry:
+      max-attempts: ${OCR_PROCESSING_MAX_ATTEMPTS:3}
+      delay-ms: ${OCR_PROCESSING_RETRY_DELAY_MS:60000}
+  quarkus:
+    api-key: ${OCR_QUARKUS_API_KEY}
+    connect-timeout-seconds: ${OCR_QUARKUS_CONNECT_TIMEOUT_SECONDS:10}
+    timeout-seconds: ${OCR_QUARKUS_TIMEOUT_SECONDS:240}
+  kafka:
+    enabled: ${OCR_KAFKA_ENABLED:true}
+    consumer:
+      enabled: ${OCR_KAFKA_CONSUMER_ENABLED:true}
+  outbox:
+    retry:
+      max-attempts: ${OCR_OUTBOX_MAX_ATTEMPTS:3}
+      delay-ms: ${OCR_OUTBOX_RETRY_DELAY_MS:60000}
 
 # ============================================================
 # LOGGING

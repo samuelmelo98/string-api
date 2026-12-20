@@ -1,82 +1,49 @@
-
 package org.stringtecnologia.string_api.ocr.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.stringtecnologia.string_api.ocr.model.OcrImagem;
-import org.stringtecnologia.string_api.ocr.model.OcrStatus;
-import org.stringtecnologia.string_api.ocr.repository.OcrImagemRepository;
+import org.stringtecnologia.string_api.ocr.repository.OcrOutboxRepository;
 import org.stringtecnologia.string_api.ocr.storage.OcrStorage;
+import java.util.List;
 
 @Service
 public class OcrProcessamentoServiceImpl implements OcrProcessamentoService {
-
-    private final OcrImagemRepository repo;
+    private static final Logger log = LoggerFactory.getLogger(OcrProcessamentoServiceImpl.class);
+    private final OcrOutboxRepository outbox;
     private final OcrIndexador indexador;
     private final OcrExtractor extractor;
     private final OcrStorage storage;
-
-    public OcrProcessamentoServiceImpl(
-            OcrImagemRepository repo,
-            OcrIndexador indexador,
-            OcrExtractor extractor,
-            OcrStorage storage
-    ) {
-        this.repo = repo;
+    public OcrProcessamentoServiceImpl(OcrOutboxRepository outbox, OcrIndexador indexador,
+                                       OcrExtractor extractor, OcrStorage storage) {
+        this.outbox = outbox;
         this.indexador = indexador;
         this.extractor = extractor;
         this.storage = storage;
     }
-
+    // Deliberadamente sem @Transactional: MinIO e PaddleOCR fora do JDBC.
     @Override
-    public void processarPorId(Long imagemId) {
-
-        if (!indexador.iniciar(imagemId)) {
-            validarEstado(imagemId);
-            return;
-        }
-
+    public void processarEvento(Long outboxId) {
+        var evento = outbox.findById(outboxId).orElse(null);
+        if (evento == null) throw new IllegalStateException("Outbox inexistente: " + outboxId);
+        var trabalhoOpt = indexador.iniciar(evento);
+        if (trabalhoOpt.isEmpty()) return;
+        var trabalho = trabalhoOpt.get();
+        log.info("OCR iniciado: imagem={} ciclo={} tentativa={}", trabalho.id(), trabalho.ciclo(), trabalho.tentativa());
+        List<OcrExtractor.Achado> achados;
         try {
-            OcrImagem imagem = repo.findById(imagemId)
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Imagem OCR não encontrada: " + imagemId
-                    ));
-
-            var resultado = extractor.extrair(
-                    storage.ler(imagem.storageKey)
-            );
-
-            indexador.sucesso(imagemId, resultado);
-
+            achados = extractor.extrair(storage.ler(trabalho.storageKey()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            // Não confirmar offset. Redelivery recupera o estado persistido.
+            throw new IllegalStateException("OCR interrompido", e);
         } catch (Exception e) {
-            try {
-                indexador.prepararNovaTentativa(imagemId, e);
-            } catch (Exception recuperacaoErro) {
-                e.addSuppressed(recuperacaoErro);
-            }
-
-            throw new IllegalStateException(
-                    "Falha no processamento OCR da imagem " + imagemId,
-                    e
-            );
-        }
-    }
-
-    private void validarEstado(Long imagemId) {
-
-        OcrImagem imagem = repo.findById(imagemId)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Imagem OCR não encontrada: " + imagemId
-                ));
-
-        if (imagem.status == OcrStatus.PROCESSADO) {
+            log.warn("OCR falhou: imagem={} ciclo={} tentativa={}", trabalho.id(), trabalho.ciclo(), trabalho.tentativa(), e);
+            indexador.falha(trabalho, e);
             return;
         }
-
-        throw new IllegalStateException(
-                "Imagem OCR não disponível para processamento. id="
-                        + imagemId
-                        + ", status="
-                        + imagem.status
-        );
+        // Falhas de banco não são confundidas com falhas do motor.
+        indexador.sucesso(trabalho, achados);
+        log.info("OCR finalizado: imagem={} ciclo={} tentativa={}", trabalho.id(), trabalho.ciclo(), trabalho.tentativa());
     }
 }
