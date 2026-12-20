@@ -3,6 +3,7 @@ package org.stringtecnologia.string_api.ocr.storage;
 import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.errors.ErrorResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,6 +12,8 @@ import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.FileNotFoundException;
+import java.util.Optional;
 
 @Component
 @ConditionalOnProperty(
@@ -62,13 +65,25 @@ public class MinioOcrStorage implements OcrStorage {
 
     @Override
     public byte[] ler(String key) throws IOException {
+        return lerSeExistir(key).orElseThrow(
+                () -> new FileNotFoundException("Imagem OCR nao encontrada: " + key));
+    }
+
+    @Override
+    public Optional<byte[]> lerSeExistir(String key) throws IOException {
         try (var input = minioClient.getObject(
                 GetObjectArgs.builder()
                         .bucket(bucket)
                         .object(objectKey(key))
                         .build()
         )) {
-            return input.readAllBytes();
+            return Optional.of(input.readAllBytes());
+        } catch (ErrorResponseException e) {
+            String codigo = e.errorResponse() == null ? "" : e.errorResponse().code();
+            if ("NoSuchKey".equals(codigo) || "NoSuchObject".equals(codigo)) {
+                return Optional.empty();
+            }
+            throw new IOException("Erro ao ler imagem do MinIO", e);
         } catch (Exception e) {
             throw new IOException("Erro ao ler imagem do MinIO", e);
         }

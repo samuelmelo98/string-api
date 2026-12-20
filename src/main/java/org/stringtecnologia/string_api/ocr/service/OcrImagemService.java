@@ -26,12 +26,14 @@ public class OcrImagemService {
     private final OcrImagemRepository imagens;
     private final OcrStorage storage;
     private final OcrCadastroPersistenciaService cadastro;
+    private final OcrMiniaturaService miniaturas;
     private final long maxImageSize;
     private final long maxPixels;
     private final boolean ativo;
 
     public OcrImagemService(OcrImagemRepository imagens, OcrStorage storage,
                             OcrCadastroPersistenciaService cadastro,
+                            OcrMiniaturaService miniaturas,
                             @Value("${ocr.processing.max-image-size:15MB}") String maxImageSize,
                             @Value("${ocr.processing.max-pixels:30000000}") long maxPixels,
                             @Value("${ocr.enabled:true}") boolean habilitado,
@@ -40,6 +42,7 @@ public class OcrImagemService {
         this.imagens = imagens;
         this.storage = storage;
         this.cadastro = cadastro;
+        this.miniaturas = miniaturas;
         this.maxImageSize = DataSize.parse(maxImageSize).toBytes();
         this.maxPixels = maxPixels;
         this.ativo = habilitado && kafka && consumer;
@@ -61,7 +64,10 @@ public class OcrImagemService {
         imagem.contentType = contentType;
         imagem.storageKey = UUID.randomUUID() + (contentType.equals("image/png") ? ".png" : ".jpg");
         storage.salvar(imagem.storageKey, bytes);
-        return ImagemDto.from(cadastro.salvarComEvento(imagem));
+        OcrImagem salva = cadastro.salvarComEvento(imagem);
+        // Best effort: reutiliza bytes do upload; nao interfere no evento OCR.
+        miniaturas.preparar(salva.storageKey, bytes);
+        return ImagemDto.from(salva);
     }
     private String validarImagem(byte[] bytes) throws IOException {
         try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
@@ -87,6 +93,10 @@ public class OcrImagemService {
     public ArquivoOcr obterArquivo(Long id) throws IOException {
         var imagem = buscarImagem(id);
         return new ArquivoOcr(imagem.contentType, storage.ler(imagem.storageKey));
+    }
+    public ArquivoOcr obterMiniatura(Long id) throws IOException {
+        var imagem = buscarImagem(id);
+        return new ArquivoOcr("image/jpeg", miniaturas.obter(imagem.storageKey));
     }
     // Métodos mantidos para eventuais chamadas externas antigas.
     public byte[] arquivo(Long id) throws IOException { return obterArquivo(id).bytes(); }
