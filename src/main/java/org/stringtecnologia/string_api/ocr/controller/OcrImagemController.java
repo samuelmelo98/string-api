@@ -61,6 +61,17 @@ public class OcrImagemController {
                 .header(HttpHeaders.CACHE_CONTROL, "private, max-age=60").body(arquivo.bytes());
     }
 
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/{id}/miniatura")
+    public ResponseEntity<byte[]> miniatura(@PathVariable Long id) throws Exception {
+        var miniatura = service.obterMiniatura(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_JPEG)
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=600")
+                .header(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION)
+                .body(miniatura.bytes());
+    }
+
     @PostMapping("/{id}/reprocessar")
     public ImagemDto reprocessar(@PathVariable Long id) {
         return service.reprocessar(id);
