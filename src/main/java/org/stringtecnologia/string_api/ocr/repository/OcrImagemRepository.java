@@ -3,13 +3,12 @@ package org.stringtecnologia.string_api.ocr.repository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.stringtecnologia.string_api.ocr.model.OcrImagem;
-import org.stringtecnologia.string_api.ocr.model.OcrStatus;
 
-import java.util.List;
 import java.util.Optional;
 
 public interface OcrImagemRepository
@@ -17,26 +16,9 @@ public interface OcrImagemRepository
 
     Optional<OcrImagem> findBySha256(String sha256);
 
-    List<OcrImagem> findTop20ByStatusOrderByCriadoEmAsc(
-            OcrStatus status
-    );
-
-    @Modifying(
-            clearAutomatically = true,
-            flushAutomatically = true
-    )
-    @Query("""
-        UPDATE OcrImagem i
-           SET i.status = :processando,
-               i.tentativa = i.tentativa + 1
-         WHERE i.id = :id
-           AND i.status = :pendente
-        """)
-    int iniciarProcessamento(
-            @Param("id") Long id,
-            @Param("pendente") OcrStatus pendente,
-            @Param("processando") OcrStatus processando
-    );
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from OcrImagem i where i.id = :id")
+    Optional<OcrImagem> buscarParaAtualizacao(@Param("id") Long id);
 
     /*
      * Pesquisa imagens que possuem pelo menos um código

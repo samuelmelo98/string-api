@@ -1,11 +1,9 @@
 package org.stringtecnologia.string_api.ocr.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,11 +17,11 @@ import java.util.Map;
 import java.util.UUID;
 
 @Component
-@ConditionalOnProperty(name = "ocr.engine", havingValue = "quarkus")
 public class OcrExtractorQuarkus implements OcrExtractor {
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10)).build();
-    private final ObjectMapper json = new ObjectMapper();
+    private final HttpClient http;
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final OcrBarcodeExtractor barcodeExtractor;
+    private final double minConfidence;
     private final URI endpoint;
     private final String apiKey;
     private final int timeoutSeconds;
@@ -31,7 +29,14 @@ public class OcrExtractorQuarkus implements OcrExtractor {
     public OcrExtractorQuarkus(
             @Value("${ocr.quarkus.url:http://localhost:8081/api/v1/ocr/extrair}") String url,
             @Value("${ocr.quarkus.api-key}") String apiKey,
-            @Value("${ocr.quarkus.timeout-seconds:240}") int timeoutSeconds) {
+            @Value("${ocr.quarkus.timeout-seconds:240}") int timeoutSeconds,
+            @Value("${ocr.quarkus.connect-timeout-seconds:10}") int connectTimeoutSeconds,
+            @Value("${ocr.processing.min-confidence:0.70}") double minConfidence,
+            OcrBarcodeExtractor barcodeExtractor) {
+        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(connectTimeoutSeconds)).build();
+        this.minConfidence = minConfidence;
+        this.barcodeExtractor = barcodeExtractor;
+        if (minConfidence < 0 || minConfidence > 1 || !Double.isFinite(minConfidence)) throw new IllegalArgumentException("Confiança OCR inválida");
         this.endpoint = URI.create(url);
         this.apiKey = apiKey;
         this.timeoutSeconds = timeoutSeconds;
@@ -48,15 +53,12 @@ public class OcrExtractorQuarkus implements OcrExtractor {
                 + "Content-Type: " + mime + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
         byte[] footer = ("\r\n--" + boundary + "--\r\n")
                 .getBytes(StandardCharsets.UTF_8);
-        ByteArrayOutputStream body = new ByteArrayOutputStream(header.length + imagem.length + footer.length);
-        body.write(header);
-        body.write(imagem);
-        body.write(footer);
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("X-API-Key", apiKey)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
+                .POST(HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofByteArray(header),
+                        HttpRequest.BodyPublishers.ofByteArray(imagem), HttpRequest.BodyPublishers.ofByteArray(footer)))
                 .build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
@@ -64,9 +66,13 @@ public class OcrExtractorQuarkus implements OcrExtractor {
         }
         OcrResponse result = json.readValue(response.body(), OcrResponse.class);
         Map<String, Achado> únicos = new LinkedHashMap<>();
+        for (Achado achado : barcodeExtractor.extrair(imagem)) {
+            String key = OcrNormalizer.normalizar(achado.valor());
+            if (!key.isEmpty()) únicos.putIfAbsent(key, achado);
+        }
         if (result.lines() != null) {
             for (OcrLine line : result.lines()) {
-                if (line.text() == null || line.text().isBlank()) continue;
+                if (line.text() == null || line.text().isBlank() || line.confidence() < minConfidence) continue;
                 String key = OcrNormalizer.normalizar(line.text());
                 if (!key.isEmpty()) únicos.putIfAbsent(key, new Achado(line.text(), "OCR"));
             }

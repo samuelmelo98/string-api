@@ -23,6 +23,8 @@ public class OcrImagem {
     public OcrStatus status = OcrStatus.PENDENTE;
     @Column(nullable = false)
     public int tentativa = 0;
+    @Column(nullable = false)
+    public long ciclo = 1;
     @Column(columnDefinition = "text")
     public String erro;
     @Column(name = "criado_em", nullable = false)

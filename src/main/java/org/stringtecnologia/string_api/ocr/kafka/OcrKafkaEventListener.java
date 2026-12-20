@@ -1,44 +1,24 @@
 package org.stringtecnologia.string_api.ocr.kafka;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.event.TransactionPhase;
 
 @Component
-@ConditionalOnProperty(
-        prefix = "ocr.kafka",
-        name = "enabled",
-        havingValue = "true"
-)
+@ConditionalOnProperty(name = {"ocr.enabled", "ocr.kafka.enabled"}, havingValue = "true", matchIfMissing = true)
 public class OcrKafkaEventListener {
+    private final OcrOutboxDispatcher dispatcher;
+    public OcrKafkaEventListener(OcrOutboxDispatcher dispatcher) { this.dispatcher = dispatcher; }
 
-    private static final Logger log =
-            LoggerFactory.getLogger(OcrKafkaEventListener.class);
-
-    private final OcrKafkaProducer producer;
-
-    public OcrKafkaEventListener(OcrKafkaProducer producer) {
-        this.producer = producer;
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void publicar(OcrOutboxCriadoEvent evento) {
+        dispatcher.agendar(evento.outboxId(), evento.executarEm());
     }
-
-    @TransactionalEventListener(
-            phase = TransactionPhase.AFTER_COMMIT
-    )
-    public void publicar(OcrImagemCriadaEvent evento) {
-
-        producer.publicar(evento.imagemId())
-                .whenComplete((resultado, erro) -> {
-                    if (erro != null) {
-                        log.error(
-                                "Falha ao publicar imagem OCR no Kafka. id={}",
-                                evento.imagemId(),
-                                erro
-                        );
-                    }
-                });
+    @EventListener(ApplicationReadyEvent.class)
+    public void recuperar() {
+        dispatcher.recuperarNaInicializacao();
     }
 }
-
